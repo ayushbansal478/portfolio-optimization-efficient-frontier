@@ -4,7 +4,6 @@ import pandas as pd
 
 
 def compute_rebalance_plan(current_holdings: dict, target_weights: pd.Series, monthly_sip: float) -> pd.DataFrame:
-    """Compute current vs. target allocation and suggest where to route new monthly SIP cash first."""
     assets = list(target_weights.index)
     current_vals = pd.Series({a: float(current_holdings.get(a, 0.0)) for a in assets})
     total_current = current_vals.sum()
@@ -19,7 +18,7 @@ def compute_rebalance_plan(current_holdings: dict, target_weights: pd.Series, mo
     else:
         suggested_sip = target_weights * monthly_sip
 
-    df = pd.DataFrame(
+    return pd.DataFrame(
         {
             "Current Value (₹)": current_vals.round(0),
             "Current %": (current_pct * 100).round(2),
@@ -28,4 +27,3 @@ def compute_rebalance_plan(current_holdings: dict, target_weights: pd.Series, mo
             "Suggested Monthly SIP (₹)": suggested_sip.round(0),
         }
     )
-    return df

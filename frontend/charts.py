@@ -1,16 +1,25 @@
-"""Interactive Plotly charts for Streamlit dashboard."""
+"""Interactive Plotly charts for the Streamlit UI."""
 
 import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 
 
 def plot_allocation_donut(values_dict: dict, title: str):
-    labels = list(values_dict.keys())
-    vals = list(values_dict.values())
-    fig = go.Figure(data=[go.Pie(labels=labels, values=vals, hole=0.45, textinfo="label+percent")])
-    fig.update_layout(title=title, margin=dict(t=40, b=20, l=20, r=20), height=380)
+    fig = go.Figure(
+        data=[go.Pie(labels=list(values_dict.keys()), values=list(values_dict.values()), hole=0.45, textinfo="label+percent")]
+    )
+    fig.update_layout(title=title, margin=dict(t=40, b=20, l=20, r=20), height=360)
+    return fig
+
+
+def plot_risk_contribution(rc_pct: pd.Series):
+    fig = go.Figure(data=[go.Bar(x=rc_pct.index, y=rc_pct.values, marker_color="#EB6841")])
+    fig.update_layout(
+        title="Where Your Current Portfolio Risk Actually Comes From (%)",
+        yaxis_title="Share of Total Risk (%)",
+        height=360,
+    )
     return fig
 
 
@@ -20,7 +29,7 @@ def plot_target_vs_current(rebal_df: pd.DataFrame):
     fig.add_trace(go.Bar(name="Target %", x=rebal_df.index, y=rebal_df["Target %"]))
     fig.update_layout(
         barmode="group",
-        title="Current vs. Target Portfolio Allocation (%)",
+        title="Current vs. Restructured Target Allocation (%)",
         yaxis_title="Weight (%)",
         height=400,
     )

@@ -1,23 +1,40 @@
-"""Streamlit web app for Goal-Based Portfolio Advisory."""
+"""Streamlit web app for Portfolio Diagnosis, Restructuring & Goal-Based Advisory."""
 
 import datetime
+import os
+import sys
 import pandas as pd
 import streamlit as st
 
-from src.data_ingestion import ASSET_CLASSES, fetch_live_market_data, get_default_cmas
-from src.goal_engine import future_value_goal, monte_carlo_success, required_monthly_sip
-from src.portfolio_math import optimize_for_horizon
-from src.rebalancer import compute_rebalance_plan
-from src.visualization import plot_allocation_donut, plot_monte_carlo_fan, plot_target_vs_current
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
-st.set_page_config(page_title="Goal-Based Portfolio Advisor", layout="wide")
-st.title("Goal-Based Portfolio Advisory Platform")
+from backend.data_ingestion import ASSET_CLASSES, fetch_live_market_data, get_default_cmas
+from backend.goal_engine import future_value_goal, monte_carlo_success, required_monthly_sip
+from backend.portfolio_math import diagnose_current_portfolio, optimize_for_horizon, portfolio_stats
+from backend.rebalancer import compute_rebalance_plan
+from frontend.charts import (
+    plot_allocation_donut,
+    plot_monte_carlo_fan,
+    plot_risk_contribution,
+    plot_target_vs_current,
+)
 
-# Sidebar: Data source toggle
+st.set_page_config(page_title="Portfolio Diagnosis & Restructuring Advisor", layout="wide")
+st.title("Portfolio Diagnosis & Restructuring Platform")
+
 with st.sidebar:
-    st.header("Market Data Source")
-    use_live = st.toggle("Fetch 10Y Live Data (yfinance)", value=False)
+    st.header("Investor Profile & Data")
+    risk_profile = st.selectbox(
+        "What type of investor are you?",
+        options=["Conservative", "Moderate", "Aggressive"],
+        index=1,
+        help="Controls maximum equity exposure alongside your goal timelines.",
+    )
     rf_rate = st.slider("Risk-Free Rate (%)", min_value=2.0, max_value=8.0, value=5.0, step=0.25) / 100.0
+    use_live = st.toggle("Fetch 10Y Live Data (yfinance)", value=False)
+
     if use_live:
         expected_returns, cov_matrix, data_source = fetch_live_market_data(years=10)
     else:
@@ -26,9 +43,9 @@ with st.sidebar:
 
 current_year = datetime.date.today().year
 
-tab1, tab2, tab3 = st.tabs(["1. My Portfolio", "2. My Goals", "3. Action Plan & Projections"])
+tab1, tab2, tab3 = st.tabs(["1. My Portfolio & Diagnosis", "2. My Goals", "3. Restructuring Plan"])
 
-# Tab 1: Current Portfolio
+# Tab 1: Intake + Diagnosis
 with tab1:
     st.subheader("Enter Your Current Holdings (₹)")
     holdings = {}
@@ -38,10 +55,25 @@ with tab1:
         with col:
             holdings[asset] = st.number_input(asset, min_value=0, value=default_val, step=10000)
 
-    total_invested = sum(holdings.values())
-    st.metric("Total Current Portfolio", f"₹{total_invested:,.0f}")
-    if total_invested > 0:
-        st.plotly_chart(plot_allocation_donut(holdings, "Current Portfolio Breakdown"), use_container_width=True)
+    diag = diagnose_current_portfolio(holdings, expected_returns, cov_matrix, rf=rf_rate)
+
+    st.divider()
+    st.subheader("Your Current Portfolio Health (Single Blended View)")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Total Invested", f"₹{diag['total_value']:,.0f}")
+    m2.metric("Blended Expected Return", f"{diag['expected_return'] * 100:.2f}%")
+    m3.metric("Annual Volatility (Risk)", f"{diag['volatility'] * 100:.2f}%")
+    m4.metric("Sharpe Ratio", f"{diag['sharpe']:.2f}")
+
+    if diag["total_value"] > 0:
+        c1, c2 = st.columns(2)
+        with c1:
+            st.plotly_chart(plot_allocation_donut(holdings, "Current Portfolio Breakdown"), use_container_width=True)
+        with c2:
+            st.plotly_chart(plot_risk_contribution(diag["risk_contribution_pct"]), use_container_width=True)
+        if diag["top_risk_asset"]:
+            top_pct = diag["risk_contribution_pct"][diag["top_risk_asset"]]
+            st.caption(f"**Key Insight:** **{diag['top_risk_asset']}** drives **{top_pct:.1f}%** of your total portfolio risk.")
 
 # Tab 2: Financial Goals
 with tab2:
@@ -55,9 +87,9 @@ with tab2:
     )
     goals_df = st.data_editor(default_goals, num_rows="dynamic", use_container_width=True)
 
-# Tab 3: Action Plan & Projections
+# Tab 3: Restructuring Plan
 with tab3:
-    st.subheader("Recommended Allocation & Monthly SIP Plan")
+    st.subheader(f"Restructuring Plan ({risk_profile} Investor)")
     if goals_df.empty:
         st.warning("Add at least one goal in Tab 2.")
     else:
@@ -72,7 +104,9 @@ with tab3:
             infl = float(row["Inflation (%)"]) / 100.0
 
             fv = future_value_goal(cost, infl, years)
-            w, exp_r, exp_v, _ = optimize_for_horizon(expected_returns, cov_matrix, years, rf=rf_rate)
+            w, exp_r, exp_v, _ = optimize_for_horizon(
+                expected_returns, cov_matrix, years, risk_profile=risk_profile, rf=rf_rate
+            )
             sip = required_monthly_sip(fv, exp_r, years)
 
             total_sip += sip
@@ -91,15 +125,37 @@ with tab3:
                 }
             )
 
+        blended_weights = blended_weights / blended_weights.sum() if blended_weights.sum() > 0 else blended_weights
+        new_ret, new_vol, new_sharpe = portfolio_stats(blended_weights.values, expected_returns, cov_matrix, rf=rf_rate)
+
+        # Current vs. Restructured Comparison Card
+        st.markdown("#### Current vs. Restructured Portfolio")
+        k1, k2, k3 = st.columns(3)
+        k1.metric(
+            "Expected Return",
+            f"{new_ret * 100:.2f}%",
+            delta=f"{(new_ret - diag['expected_return']) * 100:+.2f}% vs current",
+        )
+        k2.metric(
+            "Volatility (Risk)",
+            f"{new_vol * 100:.2f}%",
+            delta=f"{(new_vol - diag['volatility']) * 100:+.2f}% vs current",
+            delta_color="inverse",
+        )
+        k3.metric(
+            "Sharpe Ratio",
+            f"{new_sharpe:.2f}",
+            delta=f"{new_sharpe - diag['sharpe']:+.2f} vs current",
+        )
+
+        st.divider()
         summary_df = pd.DataFrame(goal_results)[
             ["Goal", "Years", "Future Value (₹)", "Exp. Return (%)", "Exp. Risk (%)", "Required SIP (₹/mo)"]
         ]
         st.dataframe(summary_df, use_container_width=True)
         st.metric("Total Recommended Monthly SIP", f"₹{total_sip:,.0f} / month")
 
-        blended_weights = blended_weights / blended_weights.sum() if blended_weights.sum() > 0 else blended_weights
         rebal_df = compute_rebalance_plan(holdings, blended_weights, total_sip)
-
         st.subheader("Where to Invest Your New Monthly SIP (Gap-First Rebalancing)")
         st.dataframe(rebal_df, use_container_width=True)
         st.plotly_chart(plot_target_vs_current(rebal_df), use_container_width=True)
