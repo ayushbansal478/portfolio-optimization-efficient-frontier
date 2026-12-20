@@ -12,7 +12,12 @@ if ROOT_DIR not in sys.path:
 
 from backend.data_ingestion import ASSET_CLASSES, fetch_live_market_data, get_default_cmas
 from backend.goal_engine import future_value_goal, monte_carlo_success, required_monthly_sip
-from backend.portfolio_math import diagnose_current_portfolio, optimize_for_horizon, portfolio_stats
+from backend.portfolio_math import (
+    aggregate_holdings_by_category,
+    diagnose_current_portfolio,
+    optimize_for_horizon,
+    portfolio_stats,
+)
 from backend.rebalancer import compute_rebalance_plan
 from frontend.charts import (
     plot_allocation_donut,
@@ -48,12 +53,50 @@ tab1, tab2, tab3 = st.tabs(["1. My Portfolio & Diagnosis", "2. My Goals", "3. Re
 # Tab 1: Intake + Diagnosis
 with tab1:
     st.subheader("Enter Your Current Holdings (₹)")
-    holdings = {}
-    cols = st.columns(len(ASSET_CLASSES))
-    defaults = [300000, 150000, 100000, 200000, 50000]
-    for col, asset, default_val in zip(cols, ASSET_CLASSES, defaults):
-        with col:
-            holdings[asset] = st.number_input(asset, min_value=0, value=default_val, step=10000)
+    sample_holdings = pd.DataFrame(
+        [
+            {"Asset Name": "HDFC Bank (Direct Stock)", "Category": ASSET_CLASSES[0], "Current Value (₹)": 350000},
+            {"Asset Name": "Reliance Industries (Direct Stock)", "Category": ASSET_CLASSES[0], "Current Value (₹)": 250000},
+            {"Asset Name": "Parag Parikh Flexi Cap Fund (MF)", "Category": ASSET_CLASSES[0], "Current Value (₹)": 400000},
+            {"Asset Name": "S&P 500 Index ETF (N100)", "Category": ASSET_CLASSES[1], "Current Value (₹)": 300000},
+            {"Asset Name": "Sovereign Gold Bond (SGB)", "Category": ASSET_CLASSES[2], "Current Value (₹)": 200000},
+            {"Asset Name": "Public Provident Fund (PPF)", "Category": ASSET_CLASSES[3], "Current Value (₹)": 450000},
+            {"Asset Name": "Bank Fixed Deposit (5Y)", "Category": ASSET_CLASSES[3], "Current Value (₹)": 300000},
+            {"Asset Name": "Embassy REIT (Direct)", "Category": ASSET_CLASSES[4], "Current Value (₹)": 150000},
+        ],
+        columns=["Asset Name", "Category", "Current Value (₹)"],
+    )
+
+    holdings_df = st.data_editor(
+        sample_holdings,
+        num_rows="dynamic",
+        use_container_width=True,
+        column_config={
+            "Asset Name": st.column_config.TextColumn(
+                "Asset Name",
+                help="Any stock, mutual fund, SGB, FD, PPF, ETF, etc. you currently hold.",
+            ),
+            "Category": st.column_config.SelectboxColumn(
+                "Category",
+                options=ASSET_CLASSES,
+                required=True,
+                help="Map this holding to one of the modeled asset classes.",
+            ),
+            "Current Value (₹)": st.column_config.NumberColumn(
+                "Current Value (₹)",
+                min_value=0,
+                step=1000,
+                format="₹%d",
+                help="Current market value of this holding in rupees.",
+            ),
+        },
+        key="holdings_editor",
+    )
+
+    holdings = aggregate_holdings_by_category(holdings_df, ASSET_CLASSES)
+    st.caption(
+        f"Aggregated across {len(holdings_df)} holding row(s): **₹{sum(holdings.values()):,.0f}** total."
+    )
 
     diag = diagnose_current_portfolio(holdings, expected_returns, cov_matrix, rf=rf_rate)
 

@@ -18,6 +18,39 @@ def portfolio_stats(weights: np.ndarray, expected_returns: pd.Series, cov_matrix
     return ret, vol, sharpe
 
 
+def aggregate_holdings_by_category(holdings_df: pd.DataFrame, asset_classes: list) -> dict:
+    """Aggregate a raw holdings table into a {asset_class: total_value_inr} dict.
+
+    Expects columns "Asset Name", "Category", and "Current Value (₹)". Rows with a
+    blank asset name or category, NaN values, or categories outside `asset_classes`
+    are ignored. Negative amounts are clamped to 0.0. Every asset class in
+    `asset_classes` is guaranteed a key, defaulting to 0.0.
+    """
+    totals = {ac: 0.0 for ac in asset_classes}
+
+    if holdings_df is None or holdings_df.empty:
+        return totals
+
+    df = holdings_df.copy()
+    for col in ("Asset Name", "Category", "Current Value (₹)"):
+        if col not in df.columns:
+            df[col] = np.nan
+
+    names = df["Asset Name"].fillna("").astype(str).str.strip()
+    categories = df["Category"].fillna("").astype(str).str.strip()
+    values = pd.to_numeric(df["Current Value (₹)"], errors="coerce").fillna(0.0).clip(lower=0.0)
+
+    valid = (names != "") & (categories != "") & categories.isin(asset_classes)
+    if not valid.any():
+        return totals
+
+    sums = values[valid].groupby(categories[valid]).sum()
+    for ac in asset_classes:
+        if ac in sums.index:
+            totals[ac] = float(sums.loc[ac])
+    return totals
+
+
 def diagnose_current_portfolio(
     holdings: dict,
     expected_returns: pd.Series,
