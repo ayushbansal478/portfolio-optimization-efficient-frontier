@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 CACHE_PATH = os.path.join("data", "market_stats.json")
+CACHE_MAX_AGE_DAYS = 7
 
 ASSET_CLASSES = [
     "Indian Equity (Nifty 50)",
@@ -55,6 +56,36 @@ def get_default_cmas():
     return expected_returns, cov_matrix, "Long-Term Capital Market Assumptions (Baseline)"
 
 
+def _load_fresh_cache():
+    """Return (expected_returns, cov_matrix, source) from the cache if it is still fresh, else None."""
+    if not os.path.exists(CACHE_PATH):
+        return None
+    try:
+        with open(CACHE_PATH, "r") as f:
+            cached = json.load(f)
+        fetched_at = datetime.fromisoformat(cached["fetched_at"])
+    except (KeyError, ValueError, json.JSONDecodeError, OSError):
+        # Missing/corrupt timestamp or unparsable cache: treat as stale.
+        return None
+
+    age_days = (datetime.now() - fetched_at).total_seconds() / 86400
+    if age_days > CACHE_MAX_AGE_DAYS:
+        return None
+
+    try:
+        expected_returns = pd.Series(cached["expected_returns"])
+        cov_matrix = pd.DataFrame(cached["cov_matrix"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    label = (
+        f"{cached['source']} [Cached, {age_days:.0f} day(s) old]"
+        if "source" in cached
+        else f"Live Market Data (10Y yfinance) [Cached, {age_days:.0f} day(s) old]"
+    )
+    return expected_returns, cov_matrix, label
+
+
 def fetch_live_market_data(years: int = 10):
     """Fetch 10-year historical prices via yfinance, cache locally, and fall back safely to CMAs."""
     try:
@@ -81,6 +112,7 @@ def fetch_live_market_data(years: int = 10):
         with open(CACHE_PATH, "w") as f:
             json.dump(
                 {
+                    "fetched_at": datetime.now().isoformat(),
                     "expected_returns": expected_returns.to_dict(),
                     "cov_matrix": cov_matrix.to_dict(),
                     "source": source_label,
@@ -91,13 +123,8 @@ def fetch_live_market_data(years: int = 10):
         return expected_returns, cov_matrix, source_label
 
     except Exception:
-        if os.path.exists(CACHE_PATH):
-            with open(CACHE_PATH, "r") as f:
-                cached = json.load(f)
-            return (
-                pd.Series(cached["expected_returns"]),
-                pd.DataFrame(cached["cov_matrix"]),
-                cached["source"] + " [Cached]",
-            )
+        fresh_cache = _load_fresh_cache()
+        if fresh_cache is not None:
+            return fresh_cache
         exp_ret, cov_mat, label = get_default_cmas()
-        return exp_ret, cov_mat, label + " (Live fetch unavailable)"
+        return exp_ret, cov_mat, label + " (Live fetch unavailable, no fresh cache)"

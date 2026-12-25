@@ -10,8 +10,10 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+from backend.ai_call_log import summarize_ai_calls
 from backend.data_ingestion import ASSET_CLASSES, fetch_live_market_data, get_default_cmas
 from backend.goal_engine import future_value_goal, monte_carlo_success, required_monthly_sip
+from backend.llm_advisor import generate_investment_narrative, is_ai_enabled, parse_user_input_to_structured
 from backend.portfolio_math import (
     aggregate_holdings_by_category,
     diagnose_current_portfolio,
@@ -31,10 +33,12 @@ st.title("Portfolio Diagnosis & Restructuring Platform")
 
 with st.sidebar:
     st.header("Investor Profile & Data")
+    risk_options = ["Conservative", "Moderate", "Aggressive"]
+    risk_default = st.session_state.get("ai_risk_profile", "Moderate")
     risk_profile = st.selectbox(
         "What type of investor are you?",
-        options=["Conservative", "Moderate", "Aggressive"],
-        index=1,
+        options=risk_options,
+        index=risk_options.index(risk_default) if risk_default in risk_options else 1,
         help="Controls maximum equity exposure alongside your goal timelines.",
     )
     rf_rate = st.slider("Risk-Free Rate (%)", min_value=2.0, max_value=8.0, value=5.0, step=0.25) / 100.0
@@ -47,6 +51,112 @@ with st.sidebar:
     st.info(f"**Active Source:**\n{data_source}")
 
 current_year = datetime.date.today().year
+
+# ---------------------------------------------------------------------------
+# Optional AI intake panel (renders above Tab 1). All LLM work happens inside
+# backend/llm_advisor.py; this block only moves structured results into
+# session state so the Tab 1 / Tab 2 editors and the sidebar pick them up.
+# ---------------------------------------------------------------------------
+pending_parse = st.session_state.pop("ai_parse_result", None)
+if pending_parse is not None:
+    if pending_parse.get("holdings"):
+        st.session_state["holdings_base_df"] = pd.DataFrame(
+            pending_parse["holdings"], columns=["Asset Name", "Category", "Current Value (₹)"]
+        )
+    if pending_parse.get("goals"):
+        st.session_state["goals_base_df"] = pd.DataFrame(
+            pending_parse["goals"],
+            columns=["Goal", "Today's Cost (₹)", "Target Year", "Inflation (%)"],
+        )
+    if pending_parse.get("risk_profile"):
+        st.session_state["ai_risk_profile"] = pending_parse["risk_profile"]
+    for widget_key in ("holdings_editor", "goals_editor"):
+        st.session_state.pop(widget_key, None)
+    st.session_state["ai_fill_notice"] = (
+        ("warning", pending_parse["notice"])
+        if pending_parse.get("notice")
+        else ("success", "AI auto-fill applied — review the tabs below and adjust anything before running the numbers.")
+    )
+    st.rerun()
+
+fill_notice = st.session_state.pop("ai_fill_notice", None)
+if fill_notice is not None:
+    kind, message = fill_notice
+    (st.warning if kind == "warning" else st.success)(message)
+
+with st.container(border=True):
+    st.subheader("Optional: Describe Your Portfolio & Goals in Plain English")
+    ai_hint = (
+        "Powered by Gemini — categories are mapped strictly to the modeled asset classes."
+        if is_ai_enabled()
+        else "AI features need a GEMINI_API_KEY (environment variable, .env, or Streamlit secrets); "
+        "the deterministic engine works without it."
+    )
+    st.caption(ai_hint)
+    ai_user_text = st.text_area(
+        "Describe Your Portfolio & Goals in Plain English",
+        height=150,
+        label_visibility="collapsed",
+        placeholder=(
+            "e.g. I'm 34, moderately risk-taking, and want to retire aggressively. I hold HDFC Bank "
+            "stocks worth 8 lakh, a Parag Parikh flexi-cap fund of 6 lakh, an S&P 500 ETF of 3 lakh, "
+            "SGBs of 2 lakh, PPF of 12 lakh and an FD of 5 lakh. Goals: a house down payment of 40 lakh "
+            "in 4 years, my kid's college at 60 lakh in 12 years, and retirement at 3 crore in 26 years."
+        ),
+    )
+    if st.button("Auto-Fill with AI", type="primary", disabled=not ai_user_text.strip()):
+        with st.spinner("Reading your description with Gemini..."):
+            parsed_result = parse_user_input_to_structured(ai_user_text, ASSET_CLASSES)
+        st.session_state["ai_parse_result"] = parsed_result
+        st.rerun()
+
+# Read-only audit view of the agent's logged calls (data/ai_call_log.jsonl).
+with st.expander("Agent Success Log (AI call history)", expanded=False):
+    ai_log_summary = summarize_ai_calls()
+    if not ai_log_summary["exists"]:
+        st.caption(
+            "No AI calls logged yet. Every Auto-Fill or Personalized Explanation attempt is "
+            "recorded here with its outcome, latency and model."
+        )
+    else:
+        parse_stats = ai_log_summary["by_operation"].get("parse", {})
+        narrative_stats = ai_log_summary["by_operation"].get("narrative", {})
+        s1, s2, s3 = st.columns(3)
+        s1.metric("Total AI Calls Logged", ai_log_summary["total_calls"])
+        s2.metric(
+            "Auto-Fill Success Rate",
+            f"{parse_stats.get('success_rate', 0) * 100:.0f}%"
+            if parse_stats.get("attempted")
+            else "n/a",
+            f"{parse_stats.get('success', 0)} of {parse_stats.get('attempted', 0)} attempts",
+        )
+        s3.metric(
+            "Narrative Success Rate",
+            f"{narrative_stats.get('success_rate', 0) * 100:.0f}%"
+            if narrative_stats.get("attempted")
+            else "n/a",
+            f"{narrative_stats.get('success', 0)} of {narrative_stats.get('attempted', 0)} attempts",
+        )
+        last_error = ai_log_summary.get("last_error")
+        if last_error is not None:
+            st.error(
+                f"Most recent failure ({last_error.get('ts')}): {last_error.get('error', 'unknown error')}"
+            )
+        recent_rows = [
+            {
+                "Time": call.get("ts"),
+                "Operation": call.get("operation"),
+                "Status": call.get("status"),
+                "Latency (ms)": call.get("latency_ms"),
+                "Model": call.get("model_used"),
+                "Holdings Found": call.get("holdings_detected"),
+                "Holdings Dropped": call.get("holdings_dropped"),
+                "Goals Found": call.get("goals_detected"),
+            }
+            for call in ai_log_summary["recent"]
+        ]
+        st.dataframe(pd.DataFrame(recent_rows), use_container_width=True)
+        st.caption(f"Raw log (git-ignored, holds no portfolio text): `{ai_log_summary['log_path']}`")
 
 tab1, tab2, tab3 = st.tabs(["1. My Portfolio & Diagnosis", "2. My Goals", "3. Restructuring Plan"])
 
@@ -67,8 +177,9 @@ with tab1:
         columns=["Asset Name", "Category", "Current Value (₹)"],
     )
 
+    holdings_base_df = st.session_state.get("holdings_base_df", sample_holdings)
     holdings_df = st.data_editor(
-        sample_holdings,
+        holdings_base_df,
         num_rows="dynamic",
         use_container_width=True,
         column_config={
@@ -128,7 +239,13 @@ with tab2:
             {"Goal": "Retirement", "Today's Cost (₹)": 15000000, "Target Year": current_year + 25, "Inflation (%)": 6.0},
         ]
     )
-    goals_df = st.data_editor(default_goals, num_rows="dynamic", use_container_width=True)
+    goals_base_df = st.session_state.get("goals_base_df", default_goals)
+    goals_df = st.data_editor(
+        goals_base_df,
+        num_rows="dynamic",
+        use_container_width=True,
+        key="goals_editor",
+    )
 
 # Tab 3: Restructuring Plan
 with tab3:
@@ -216,3 +333,31 @@ with tab3:
         )
         st.metric(f"Estimated Success Probability ({selected_name})", f"{prob * 100:.1f}%")
         st.plotly_chart(plot_monte_carlo_fan(paths, chosen["Future Value (₹)"], selected_name), use_container_width=True)
+
+        # AI Advisory Summary: explains the exact engine outputs computed above.
+        st.divider()
+        st.subheader("AI Advisory Summary")
+        if not is_ai_enabled():
+            st.caption(
+                "No GEMINI_API_KEY found — clicking below returns a rules-based summary of the same "
+                "computed numbers. Set the key (env var, .env, or Streamlit secrets) for the "
+                "Gemini-written personalized explanation."
+            )
+        if st.button("Generate Personalized Explanation", type="primary"):
+            goals_summary = [
+                {
+                    "Goal": g["Goal"],
+                    "Years": g["Years"],
+                    "Future Value (₹)": g["Future Value (₹)"],
+                    "Exp. Return (%)": g["Exp. Return (%)"],
+                    "Exp. Risk (%)": g["Exp. Risk (%)"],
+                    "Required SIP (₹/mo)": g["Required SIP (₹/mo)"],
+                }
+                for g in goal_results
+            ]
+            with st.spinner("Gemini is turning your numbers into a plain-English plan..."):
+                st.session_state["ai_narrative"] = generate_investment_narrative(
+                    diag, goals_summary, rebal_df, risk_profile
+                )
+        if "ai_narrative" in st.session_state:
+            st.markdown(st.session_state["ai_narrative"], unsafe_allow_html=False)

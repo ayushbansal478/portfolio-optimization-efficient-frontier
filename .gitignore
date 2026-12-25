@@ -3,9 +3,13 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
 *.log
 *.zip
 data/market_stats.json
+data/ai_call_log.jsonl
 .DS_Store
 Thumbs.db
 .vscode/
+.streamlit/secrets.toml
