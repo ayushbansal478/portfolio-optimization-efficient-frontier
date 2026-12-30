@@ -401,7 +401,9 @@ DESCRIPTION:
 """
 
 
-def parse_user_input_to_structured(user_text: str, asset_classes: list[str]) -> dict:
+def parse_user_input_to_structured(
+    user_text: str, asset_classes: list[str], user_id: int | str | None = None
+) -> dict:
     """Parse a plain-English portfolio/goal description into editor-ready rows.
 
     Returns {"risk_profile": str, "holdings": list[dict], "goals": list[dict], "notice": str|None}.
@@ -410,6 +412,9 @@ def parse_user_input_to_structured(user_text: str, asset_classes: list[str]) -> 
     plus a human-readable notice the UI can display. Every outcome is appended to
     the AI call log (data/ai_call_log.jsonl) with status, latency, model attempts
     and extraction counts so the agent's success rate can be audited later.
+    `user_id` is the signed-in account's numeric id (frontend session) and is
+    logged as the only per-call identity marker — names, emails and phones are
+    never written to the log.
     """
     fallback = {"risk_profile": "Moderate", "holdings": [], "goals": [], "notice": None}
     text = (user_text or "").strip()
@@ -418,6 +423,7 @@ def parse_user_input_to_structured(user_text: str, asset_classes: list[str]) -> 
         "operation": "parse",
         "input_chars": len(text),
         "ai_enabled": is_ai_enabled(),
+        "user_id": user_id,
     }
     try:
         if not text:
@@ -667,20 +673,25 @@ def _fallback_narrative(snapshot: dict) -> str:
     return "\n".join(lines)
 
 
-def generate_investment_narrative(diagnosis: dict, goals_summary: list, rebal_df, risk_profile: str) -> str:
+def generate_investment_narrative(
+    diagnosis: dict, goals_summary: list, rebal_df, risk_profile: str, user_id: int | str | None = None
+) -> str:
     """Explain the engine's exact outputs in plain English via Gemini.
 
-    `diagnosis` is the dict returned by backend.portfolio_math.diagnose_current_portfolio,
+    from backend.portfolio_math.diagnose_current_portfolio,
     `goals_summary` the per-goal summary rows built in Tab 3, and `rebal_df` the DataFrame
     from backend.rebalancer.compute_rebalance_plan. No math is recomputed here. Returns a
     markdown narrative; on missing key or any API failure it returns a deterministic
     template built from the same numbers instead of raising. Every outcome (Gemini-written
-    vs fallback, latency, model) is appended to the AI call log for success auditing.
+    vs fallback, latency, model) is appended to the AI call log for success auditing,
+    tagged with `user_id` so usage can be attributed to an account without logging any
+    personal data.
     """
     started = time.perf_counter()
     entry: dict[str, Any] = {
         "operation": "narrative",
         "ai_enabled": is_ai_enabled(),
+        "user_id": user_id,
         "risk_profile": risk_profile,
         "goals_count": len(list(goals_summary or [])),
     }

@@ -133,7 +133,9 @@ with st.container(border=True):
     )
     if st.button("Auto-Fill with AI", type="primary", disabled=not ai_user_text.strip()):
         with st.spinner("Reading your description with Gemini..."):
-            parsed_result = parse_user_input_to_structured(ai_user_text, ASSET_CLASSES)
+            parsed_result = parse_user_input_to_structured(
+                ai_user_text, ASSET_CLASSES, user_id=user.get("id")
+            )
         st.session_state["ai_parse_result"] = parsed_result
         st.rerun()
 
@@ -457,7 +459,7 @@ with tab3:
             ]
             with st.spinner("Gemini is turning your numbers into a plain-English plan..."):
                 st.session_state["ai_narrative"] = generate_investment_narrative(
-                    diag, goals_summary, rebal_df, risk_profile
+                    diag, goals_summary, rebal_df, risk_profile, user_id=user.get("id")
                 )
         if "ai_narrative" in st.session_state:
             st.markdown(st.session_state["ai_narrative"], unsafe_allow_html=False)

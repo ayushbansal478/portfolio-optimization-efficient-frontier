@@ -133,6 +133,34 @@ with tab_logs:
         if last_error:
             st.error(f"Most recent failure ({last_error.get('ts')}): {last_error.get('error', 'unknown')}")
 
+        # Per-user usage breakdown. The log stores only numeric user ids; the
+        # names/emails below come from the accounts table, joined here for display.
+        by_user = summary.get("by_user") or {}
+        if by_user:
+            users_by_id = {u["id"]: u for u in users}
+            user_rows = []
+            for uid, counts in sorted(by_user.items(), key=lambda kv: (-kv[1]["total"], str(kv[0]))):
+                account = users_by_id.get(int(uid)) if str(uid).isdigit() else None
+                if account:
+                    label = f"{account['name']} (#{uid})"
+                elif str(uid) == "anonymous":
+                    label = "Anonymous (calls made before user tracking)"
+                else:
+                    label = f"Deleted user #{uid}"
+                user_rows.append(
+                    {
+                        "User": label,
+                        "Email": account["email"] if account else "-",
+                        "Role": account["role"] if account else "-",
+                        "Total Calls": counts["total"],
+                        "Successes": counts["success"],
+                        "Failures": counts["failed"],
+                        "Skipped": counts["skipped"],
+                    }
+                )
+            section_header("👤", "Calls by User", "AI usage attributed to accounts via their numeric ids only.")
+            st.dataframe(pd.DataFrame(user_rows), use_container_width=True, hide_index=True)
+
         st.divider()
 
         # Full log table with filters
@@ -155,7 +183,7 @@ with tab_logs:
                 filtered = filtered[filtered["status"] == status_filter]
 
             display_cols = [c for c in [
-                "ts", "operation", "status", "latency_ms", "model_used",
+                "ts", "user_id", "operation", "status", "latency_ms", "model_used",
                 "holdings_detected", "holdings_dropped", "goals_detected", "error",
             ] if c in filtered.columns]
 
