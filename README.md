@@ -9,6 +9,26 @@ Goal-based wealth advisory and portfolio restructuring app built with a clean se
 - **Monte Carlo Simulation:** Estimates the probability of reaching each goal.
 - **Optional AI Advisory Layer:** Gemini (`google-genai`) auto-fills holdings/goals from a plain-English description and writes a personalized explanation of the deterministic outputs. All financial math stays in `backend/`; every LLM call lives in `backend/llm_advisor.py`.
 
+## Accounts, sign-up & sign-in
+
+Both the customer app and the admin dashboard sit behind a login gate
+(`frontend/auth.py`, backed by `backend/auth.py`).
+
+- **Sign-up (customers):** full name, email ID, phone number, password, and a
+  confirm-password field. If the two passwords do not match, only the password
+  fields are cleared — the name, email and phone stay filled so you retry just
+  the password. Email and phone must be unused, and passwords need 8+ characters.
+- **Sign-in:** identifier (email ID, phone number, or username) plus password.
+- **Storage:** accounts live in a SQLite database, `data/users.db`
+  (git-ignored). Passwords are stored as salted PBKDF2-SHA256 hashes, never in
+  plain text.
+- **Admin account:** seeded automatically from `ADMIN_USERNAME` /
+  `ADMIN_PASSWORD` in `.env` (defaults to `admin` / `admin123` — the dashboard
+  warns until you change it). Sign in with that username and password to open the
+  Admin Dashboard, which additionally shows all registered users under the
+  **Registered Users** tab.
+- Logging out (top-right button on any page or the home page) ends the session.
+
 ## Run Locally
 
 ```powershell

@@ -9,6 +9,7 @@ venv/
 *.zip
 data/market_stats.json
 data/ai_call_log.jsonl
+data/users.db
 .DS_Store
 Thumbs.db
 .vscode/

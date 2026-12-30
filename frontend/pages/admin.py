@@ -1,8 +1,9 @@
-"""Admin dashboard — AI call logs, market data, and system diagnostics.
+"""Admin dashboard — registered users, AI call logs, market data, and system diagnostics.
 
-Access: /admin in the Streamlit multipage sidebar.
-Protected by ADMIN_PASSWORD (env var, .env, or Streamlit secrets).
-If no password is configured the page is locked and shows a setup hint.
+Access: /admin in the Streamlit multipage sidebar. Protected by the shared
+sign-up/sign-in gate (accounts live in data/users.db); only the admin role
+gets in. The admin account is seeded from ADMIN_USERNAME / ADMIN_PASSWORD
+(.env, env vars, or Streamlit secrets) and falls back to admin / admin123.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ except ImportError:
     pass
 
 from backend.ai_call_log import LOG_PATH, read_ai_calls, summarize_ai_calls
+from backend.auth import DB_PATH, admin_password_is_default, list_users
+from frontend.auth import logout, render_auth_gate
 from backend.data_ingestion import ASSET_CLASSES, get_default_cmas, _load_fresh_cache
 
 st.set_page_config(page_title="Admin — Backend Dashboard", layout="wide")
@@ -38,49 +41,67 @@ st.markdown(
 )
 
 # ---------------------------------------------------------------------------
-# Auth gate
+# Auth gate — sign-up/sign-in forms for anonymous visitors; only the admin
+# role gets past this point. The admin account is seeded into the users DB
+# from ADMIN_USERNAME / ADMIN_PASSWORD (defaults: admin / admin123).
 # ---------------------------------------------------------------------------
-def _get_admin_password() -> str | None:
-    """Return the configured admin password from secrets, env, or .env."""
-    try:
-        return st.secrets["ADMIN_PASSWORD"]
-    except (KeyError, FileNotFoundError):
-        pass
-    return os.environ.get("ADMIN_PASSWORD") or None
-
-
-admin_pw = _get_admin_password()
-
-if admin_pw is None:
-    st.error("**Admin page is not configured.** Set `ADMIN_PASSWORD` in your `.env` file or Streamlit secrets to enable it.")
-    st.stop()
-
-if not st.session_state.get("admin_authenticated"):
-    st.title("🔒 Admin Login")
-    _, center, _ = st.columns([1, 2, 1])
-    with center:
-        st.markdown("### 🔒 Admin Login")
-        entered = st.text_input("Password", type="password")
-        if st.button("Login", use_container_width=True):
-            if entered == admin_pw:
-                st.session_state["admin_authenticated"] = True
-                st.rerun()
-            else:
-                st.error("Incorrect password.")
-    st.stop()
+user = render_auth_gate("admin")
 
 # ---------------------------------------------------------------------------
-# Dashboard (only reached after successful auth)
+# Dashboard (only reached after successful admin auth)
 # ---------------------------------------------------------------------------
+if admin_password_is_default():
+    st.warning(
+        "The admin account is using the built-in fallback password (`admin123`). "
+        "Set `ADMIN_PASSWORD` in `.env` to rotate it."
+    )
+
 col_title, col_back, col_logout = st.columns([6, 1, 1])
 col_title.title("⚙️ Admin — Backend Dashboard")
 if col_back.button("← Home", use_container_width=True):
     st.switch_page("app.py")
 if col_logout.button("Logout", use_container_width=True):
-    st.session_state["admin_authenticated"] = False
-    st.rerun()
+    logout()
+    st.switch_page("app.py")
 
-tab_logs, tab_market, tab_system = st.tabs(["📋 AI Call Logs", "📈 Market Data", "🖥️ System Info"])
+tab_users, tab_logs, tab_market, tab_system = st.tabs(
+    ["👥 Registered Users", "📋 AI Call Logs", "📈 Market Data", "🖥️ System Info"]
+)
+
+# ---------------------------------------------------------------------------
+# Tab 0: Registered Users
+# ---------------------------------------------------------------------------
+with tab_users:
+    users = list_users()
+    customers = [u for u in users if u["role"] == "customer"]
+    admins = [u for u in users if u["role"] == "admin"]
+
+    u1, u2, u3 = st.columns(3)
+    u1.metric("Total Accounts", len(users))
+    u2.metric("Customers", len(customers))
+    u3.metric("Admins", len(admins))
+
+    if users:
+        users_df = pd.DataFrame(users)[["id", "name", "email", "phone", "role", "created_at"]]
+        users_df = users_df.rename(
+            columns={
+                "id": "ID",
+                "name": "Name",
+                "email": "Email ID",
+                "phone": "Phone",
+                "role": "Role",
+                "created_at": "Signed Up At",
+            }
+        )
+        st.dataframe(users_df, use_container_width=True, hide_index=True)
+        st.download_button(
+            label="⬇️ Download Users (.csv)",
+            data=users_df.to_csv(index=False).encode("utf-8"),
+            file_name="registered_users.csv",
+            mime="text/csv",
+        )
+    else:
+        st.info("No accounts registered yet. New sign-ups will appear here.")
 
 # ---------------------------------------------------------------------------
 # Tab 1: AI Call Logs
@@ -263,6 +284,7 @@ with tab_system:
         "Log File": LOG_PATH,
         "Log File Exists": str(os.path.exists(LOG_PATH)),
         "Log File Size": f"{os.path.getsize(LOG_PATH):,} bytes" if os.path.exists(LOG_PATH) else "n/a",
+        "Users DB": DB_PATH,
         "AI Key Configured": "Yes" if os.environ.get("GEMINI_API_KEY") else "No",
         "Gemini Model Override": os.environ.get("GEMINI_MODEL") or "(using default)",
     }

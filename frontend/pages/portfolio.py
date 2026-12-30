@@ -6,7 +6,7 @@ import sys
 import pandas as pd
 import streamlit as st
 
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
@@ -20,6 +20,7 @@ from backend.portfolio_math import (
     portfolio_stats,
 )
 from backend.rebalancer import compute_rebalance_plan
+from frontend.auth import logout, render_auth_gate
 from frontend.charts import (
     plot_allocation_donut,
     plot_monte_carlo_fan,
@@ -36,7 +37,7 @@ st.markdown(
 )
 
 # Top-right navigation buttons
-title_col, home_col, admin_col = st.columns([8, 1, 1])
+title_col, home_col, admin_col, logout_col = st.columns([7, 1, 1, 1])
 title_col.title("Portfolio Diagnosis & Restructuring Platform")
 with home_col:
     st.markdown("<br>", unsafe_allow_html=True)
@@ -46,6 +47,15 @@ with admin_col:
     st.markdown("<br>", unsafe_allow_html=True)
     if st.button("⚙️ Admin", use_container_width=True):
         st.switch_page("pages/admin.py")
+with logout_col:
+    st.markdown("<br>", unsafe_allow_html=True)
+    if st.button("🚪 Logout", use_container_width=True):
+        logout()
+        st.switch_page("app.py")
+
+# Login/signup gate — everything below this point requires a signed-in user.
+user = render_auth_gate("customer")
+st.caption(f"Signed in as **{user['name']}** ({user['email']})")
 
 with st.sidebar:
     st.header("Investor Profile & Data")
