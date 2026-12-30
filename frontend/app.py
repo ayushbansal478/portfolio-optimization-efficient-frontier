@@ -10,7 +10,6 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from backend.ai_call_log import summarize_ai_calls
 from backend.data_ingestion import ASSET_CLASSES, fetch_live_market_data, get_default_cmas
 from backend.goal_engine import future_value_goal, monte_carlo_success, required_monthly_sip
 from backend.llm_advisor import generate_investment_narrative, is_ai_enabled, parse_user_input_to_structured
@@ -41,7 +40,8 @@ with st.sidebar:
         index=risk_options.index(risk_default) if risk_default in risk_options else 1,
         help="Controls maximum equity exposure alongside your goal timelines.",
     )
-    rf_rate = st.slider("Risk-Free Rate (%)", min_value=2.0, max_value=8.0, value=5.0, step=0.25) / 100.0
+    # Risk-free rate is set to India's 10Y G-Sec yield — not a user-facing knob.
+    rf_rate = 0.065
     use_live = st.toggle("Fetch 10Y Live Data (yfinance)", value=False)
 
     if use_live:
@@ -110,59 +110,74 @@ with st.container(border=True):
         st.session_state["ai_parse_result"] = parsed_result
         st.rerun()
 
-# Read-only audit view of the agent's logged calls (data/ai_call_log.jsonl).
-with st.expander("Agent Success Log (AI call history)", expanded=False):
-    ai_log_summary = summarize_ai_calls()
-    if not ai_log_summary["exists"]:
-        st.caption(
-            "No AI calls logged yet. Every Auto-Fill or Personalized Explanation attempt is "
-            "recorded here with its outcome, latency and model."
-        )
-    else:
-        parse_stats = ai_log_summary["by_operation"].get("parse", {})
-        narrative_stats = ai_log_summary["by_operation"].get("narrative", {})
-        s1, s2, s3 = st.columns(3)
-        s1.metric("Total AI Calls Logged", ai_log_summary["total_calls"])
-        s2.metric(
-            "Auto-Fill Success Rate",
-            f"{parse_stats.get('success_rate', 0) * 100:.0f}%"
-            if parse_stats.get("attempted")
-            else "n/a",
-            f"{parse_stats.get('success', 0)} of {parse_stats.get('attempted', 0)} attempts",
-        )
-        s3.metric(
-            "Narrative Success Rate",
-            f"{narrative_stats.get('success_rate', 0) * 100:.0f}%"
-            if narrative_stats.get("attempted")
-            else "n/a",
-            f"{narrative_stats.get('success', 0)} of {narrative_stats.get('attempted', 0)} attempts",
-        )
-        last_error = ai_log_summary.get("last_error")
-        if last_error is not None:
-            st.error(
-                f"Most recent failure ({last_error.get('ts')}): {last_error.get('error', 'unknown error')}"
-            )
-        recent_rows = [
-            {
-                "Time": call.get("ts"),
-                "Operation": call.get("operation"),
-                "Status": call.get("status"),
-                "Latency (ms)": call.get("latency_ms"),
-                "Model": call.get("model_used"),
-                "Holdings Found": call.get("holdings_detected"),
-                "Holdings Dropped": call.get("holdings_dropped"),
-                "Goals Found": call.get("goals_detected"),
-            }
-            for call in ai_log_summary["recent"]
-        ]
-        st.dataframe(pd.DataFrame(recent_rows), use_container_width=True)
-        st.caption(f"Raw log (git-ignored, holds no portfolio text): `{ai_log_summary['log_path']}`")
+
 
 tab1, tab2, tab3 = st.tabs(["1. My Portfolio & Diagnosis", "2. My Goals", "3. Restructuring Plan"])
 
 # Tab 1: Intake + Diagnosis
 with tab1:
     st.subheader("Enter Your Current Holdings (₹)")
+
+    # --- Excel / CSV upload ---
+    with st.expander("📂 Upload Holdings from Excel / CSV", expanded=False):
+        st.markdown(
+            "Upload a file with these **three columns** (column names must match exactly):\n\n"
+            "| Asset Name | Category | Current Value (₹) |\n"
+            "|---|---|---|\n"
+            "| HDFC Bank | Indian Equity (Nifty 50) | 350000 |\n\n"
+            f"**Valid categories:** {', '.join(f'`{c}`' for c in ASSET_CLASSES)}"
+        )
+
+        # Downloadable template
+        template_df = pd.DataFrame(
+            [
+                {"Asset Name": "HDFC Bank (Direct Stock)", "Category": "Indian Equity (Nifty 50)", "Current Value (₹)": 350000},
+                {"Asset Name": "S&P 500 Index ETF", "Category": "US Equity (S&P 500)", "Current Value (₹)": 300000},
+                {"Asset Name": "Sovereign Gold Bond", "Category": "Gold", "Current Value (₹)": 200000},
+                {"Asset Name": "Public Provident Fund", "Category": "Bonds / Debt", "Current Value (₹)": 450000},
+                {"Asset Name": "Embassy REIT", "Category": "Real Estate (REITs)", "Current Value (₹)": 150000},
+            ]
+        )
+        st.download_button(
+            label="⬇️ Download Template (.csv)",
+            data=template_df.to_csv(index=False).encode("utf-8"),
+            file_name="holdings_template.csv",
+            mime="text/csv",
+        )
+
+        uploaded_file = st.file_uploader(
+            "Upload your holdings file",
+            type=["xlsx", "xls", "csv"],
+            label_visibility="collapsed",
+        )
+        if uploaded_file is not None:
+            try:
+                if uploaded_file.name.endswith(".csv"):
+                    uploaded_df = pd.read_csv(uploaded_file)
+                else:
+                    uploaded_df = pd.read_excel(uploaded_file)
+
+                required_cols = {"Asset Name", "Category", "Current Value (₹)"}
+                missing_cols = required_cols - set(uploaded_df.columns)
+                if missing_cols:
+                    st.error(f"Missing column(s): {', '.join(missing_cols)}. Download the template above for the correct format.")
+                else:
+                    uploaded_df = uploaded_df[list(required_cols)].copy()
+                    bad_categories = uploaded_df[~uploaded_df["Category"].isin(ASSET_CLASSES)]["Category"].unique().tolist()
+                    if bad_categories:
+                        st.error(
+                            f"Unrecognised category value(s): {', '.join(bad_categories)}.\n\n"
+                            f"Must be one of: {', '.join(ASSET_CLASSES)}"
+                        )
+                    else:
+                        st.session_state["holdings_base_df"] = uploaded_df.reset_index(drop=True)
+                        for widget_key in ("holdings_editor",):
+                            st.session_state.pop(widget_key, None)
+                        st.success(f"Loaded {len(uploaded_df)} holding(s) from **{uploaded_file.name}**.")
+                        st.rerun()
+            except Exception as e:
+                st.error(f"Could not read the file: {e}")
+
     sample_holdings = pd.DataFrame(
         [
             {"Asset Name": "HDFC Bank (Direct Stock)", "Category": ASSET_CLASSES[0], "Current Value (₹)": 350000},
