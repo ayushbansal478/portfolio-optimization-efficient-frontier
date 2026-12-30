@@ -27,28 +27,25 @@ from frontend.charts import (
     plot_risk_contribution,
     plot_target_vs_current,
 )
+from frontend.theme import inject_theme, page_banner, section_header
 
 st.set_page_config(page_title="Portfolio Diagnosis & Restructuring Advisor", layout="wide")
 
-# Hide Streamlit's auto-generated sidebar page navigation
-st.markdown(
-    "<style>[data-testid='stSidebarNav'] { display: none; }</style>",
-    unsafe_allow_html=True,
-)
+inject_theme()
 
-# Top-right navigation buttons
+# Top navigation banner
+page_banner(
+    "Portfolio Diagnosis & Restructuring Platform",
+    "Enter your holdings, map your goals, and get an optimized restructuring plan in minutes.",
+)
 title_col, home_col, admin_col, logout_col = st.columns([7, 1, 1, 1])
-title_col.title("Portfolio Diagnosis & Restructuring Platform")
 with home_col:
-    st.markdown("<br>", unsafe_allow_html=True)
     if st.button("🏠 Home", use_container_width=True):
         st.switch_page("app.py")
 with admin_col:
-    st.markdown("<br>", unsafe_allow_html=True)
     if st.button("⚙️ Admin", use_container_width=True):
         st.switch_page("pages/admin.py")
 with logout_col:
-    st.markdown("<br>", unsafe_allow_html=True)
     if st.button("🚪 Logout", use_container_width=True):
         logout()
         st.switch_page("app.py")
@@ -58,7 +55,7 @@ user = render_auth_gate("customer")
 st.caption(f"Signed in as **{user['name']}** ({user['email']})")
 
 with st.sidebar:
-    st.header("Investor Profile & Data")
+    section_header("🎚️", "Investor Profile", "Risk appetite and market data source")
     risk_options = ["Conservative", "Moderate", "Aggressive"]
     risk_default = st.session_state.get("ai_risk_profile", "Moderate")
     risk_profile = st.selectbox(
@@ -112,7 +109,10 @@ if fill_notice is not None:
     (st.warning if kind == "warning" else st.success)(message)
 
 with st.container(border=True):
-    st.subheader("Optional: Describe Your Portfolio & Goals in Plain English")
+    section_header(
+        "🤖", "Describe Your Portfolio & Goals in Plain English",
+        "Optional — let AI auto-fill the editors below, or skip straight to the tabs.",
+    )
     ai_hint = (
         "Powered by Gemini — categories are mapped strictly to the modeled asset classes."
         if is_ai_enabled()
@@ -139,11 +139,13 @@ with st.container(border=True):
 
 
 
-tab1, tab2, tab3 = st.tabs(["1. My Portfolio & Diagnosis", "2. My Goals", "3. Restructuring Plan"])
+tab1, tab2, tab3 = st.tabs(
+    ["🩺  1 · My Portfolio & Diagnosis", "🎯  2 · My Goals", "🧭  3 · Restructuring Plan"]
+)
 
 # Tab 1: Intake + Diagnosis
 with tab1:
-    st.subheader("Enter Your Current Holdings (₹)")
+    section_header("📥", "Enter Your Current Holdings", "Type directly, upload a file, or auto-fill with AI above.")
 
     # --- Excel / CSV upload ---
     with st.expander("📂 Upload Holdings from Excel / CSV", expanded=False):
@@ -254,7 +256,7 @@ with tab1:
     diag = diagnose_current_portfolio(holdings, expected_returns, cov_matrix, rf=rf_rate)
 
     st.divider()
-    st.subheader("Your Current Portfolio Health (Single Blended View)")
+    section_header("❤️‍🩹", "Your Current Portfolio Health", "One blended view across everything you own.")
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Total Invested", f"₹{diag['total_value']:,.0f}")
     m2.metric("Blended Expected Return", f"{diag['expected_return'] * 100:.2f}%")
@@ -269,11 +271,14 @@ with tab1:
             st.plotly_chart(plot_risk_contribution(diag["risk_contribution_pct"]), use_container_width=True)
         if diag["top_risk_asset"]:
             top_pct = diag["risk_contribution_pct"][diag["top_risk_asset"]]
-            st.caption(f"**Key Insight:** **{diag['top_risk_asset']}** drives **{top_pct:.1f}%** of your total portfolio risk.")
+            st.info(
+                f"**Key Insight:** **{diag['top_risk_asset']}** drives **{top_pct:.1f}%** of your total portfolio risk — "
+                "the restructuring plan in Tab 3 targets exactly this concentration."
+            )
 
 # Tab 2: Financial Goals
 with tab2:
-    st.subheader("Define Your Future Financial Goals")
+    section_header("🎯", "Define Your Future Financial Goals", "Each goal gets its own horizon, inflation and SIP requirement.")
 
     # --- Goals upload ---
     with st.expander("📂 Upload Goals from Excel / CSV", expanded=False):
@@ -339,7 +344,10 @@ with tab2:
 
 # Tab 3: Restructuring Plan
 with tab3:
-    st.subheader(f"Restructuring Plan ({risk_profile} Investor)")
+    section_header(
+        "🧭", f"Your Restructuring Plan — {risk_profile} Investor",
+        "Optimized allocation per goal, blended into one actionable plan.",
+    )
     if goals_df.empty:
         st.warning("Add at least one goal in Tab 2.")
     else:
@@ -379,8 +387,9 @@ with tab3:
         new_ret, new_vol, new_sharpe = portfolio_stats(blended_weights.values, expected_returns, cov_matrix, rf=rf_rate)
 
         # Current vs. Restructured Comparison Card
-        st.markdown("#### Current vs. Restructured Portfolio")
-        k1, k2, k3 = st.columns(3)
+        with st.container(border=True):
+            section_header("⚡", "Current vs. Restructured Portfolio", "What the optimized blend changes, at a glance.")
+            k1, k2, k3 = st.columns(3)
         k1.metric(
             "Expected Return",
             f"{new_ret * 100:.2f}%",
@@ -399,18 +408,19 @@ with tab3:
         )
 
         st.divider()
+        section_header("🗓️", "Goal-by-Goal Plan & Required SIPs", "The monthly investment each goal actually needs.")
         summary_df = pd.DataFrame(goal_results)[
             ["Goal", "Years", "Future Value (₹)", "Exp. Return (%)", "Exp. Risk (%)", "Required SIP (₹/mo)"]
         ]
-        st.dataframe(summary_df, use_container_width=True)
+        st.dataframe(summary_df, use_container_width=True, hide_index=True)
         st.metric("Total Recommended Monthly SIP", f"₹{total_sip:,.0f} / month")
 
         rebal_df = compute_rebalance_plan(holdings, blended_weights, total_sip)
-        st.subheader("Where to Invest Your New Monthly SIP (Gap-First Rebalancing)")
-        st.dataframe(rebal_df, use_container_width=True)
+        section_header("🧮", "Where to Invest Your New Monthly SIP", "Gap-first rebalancing — money flows to underweight classes first.")
+        st.dataframe(rebal_df, use_container_width=True, hide_index=True)
         st.plotly_chart(plot_target_vs_current(rebal_df), use_container_width=True)
 
-        st.subheader("Monte Carlo Goal Success Simulation")
+        section_header("🎲", "Monte Carlo Goal Success Simulation", "Thousands of simulated market paths stress-test each goal.")
         selected_name = st.selectbox("Select Goal to Simulate", [g["Goal"] for g in goal_results])
         chosen = next(g for g in goal_results if g["Goal"] == selected_name)
         paths, prob = monte_carlo_success(
@@ -426,7 +436,7 @@ with tab3:
 
         # AI Advisory Summary: explains the exact engine outputs computed above.
         st.divider()
-        st.subheader("AI Advisory Summary")
+        section_header("✨", "AI Advisory Summary", "A plain-English explanation of the numbers computed above.")
         if not is_ai_enabled():
             st.caption(
                 "No GEMINI_API_KEY found — clicking below returns a rules-based summary of the same "

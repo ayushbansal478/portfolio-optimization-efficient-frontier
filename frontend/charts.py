@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
-from frontend.theme import NEGATIVE, POSITIVE, chart_layout
+from frontend.theme import NEGATIVE, chart_layout
 
 _rupee_hover = ":,.0f"
 

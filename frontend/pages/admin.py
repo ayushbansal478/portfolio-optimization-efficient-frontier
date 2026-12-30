@@ -31,14 +31,11 @@ from backend.ai_call_log import LOG_PATH, read_ai_calls, summarize_ai_calls
 from backend.auth import DB_PATH, admin_password_is_default, list_users
 from frontend.auth import logout, render_auth_gate
 from backend.data_ingestion import ASSET_CLASSES, get_default_cmas, _load_fresh_cache
+from frontend.theme import chart_layout, inject_theme, page_banner, section_header
 
 st.set_page_config(page_title="Admin — Backend Dashboard", layout="wide")
 
-# Hide Streamlit's auto-generated sidebar page navigation
-st.markdown(
-    "<style>[data-testid='stSidebarNav'] { display: none; }</style>",
-    unsafe_allow_html=True,
-)
+inject_theme()
 
 # ---------------------------------------------------------------------------
 # Auth gate — sign-up/sign-in forms for anonymous visitors; only the admin
@@ -57,7 +54,8 @@ if admin_password_is_default():
     )
 
 col_title, col_back, col_logout = st.columns([6, 1, 1])
-col_title.title("⚙️ Admin — Backend Dashboard")
+with col_title:
+    page_banner("⚙️ Admin — Backend Dashboard", "Users, AI call telemetry, market assumptions and system health.")
 if col_back.button("← Home", use_container_width=True):
     st.switch_page("app.py")
 if col_logout.button("Logout", use_container_width=True):
@@ -142,7 +140,7 @@ with tab_logs:
         df = pd.DataFrame(all_calls)
 
         if not df.empty:
-            st.subheader("Call Log")
+            section_header("📋", "Call Log", "Every AI request, filterable by operation and status.")
 
             fc1, fc2 = st.columns(2)
             ops = ["All"] + sorted(df["operation"].dropna().unique().tolist())
@@ -177,7 +175,7 @@ with tab_logs:
 
             # Latency chart
             if "latency_ms" in df.columns and df["latency_ms"].notna().any():
-                st.subheader("Latency Over Time")
+                section_header("⏱️", "Latency Over Time", "Response times for every logged AI call.")
                 lat_df = df[["ts", "operation", "latency_ms"]].dropna(subset=["latency_ms"]).copy()
                 lat_df["latency_ms"] = pd.to_numeric(lat_df["latency_ms"], errors="coerce")
                 fig = go.Figure()
@@ -188,8 +186,8 @@ with tab_logs:
                     yaxis_title="Latency (ms)",
                     xaxis_title="Timestamp",
                     height=320,
-                    margin=dict(t=20, b=20),
                 )
+                chart_layout(fig)
                 st.plotly_chart(fig, use_container_width=True)
 
         # Danger zone: clear logs
@@ -212,7 +210,7 @@ with tab_logs:
 # Tab 2: Market Data
 # ---------------------------------------------------------------------------
 with tab_market:
-    st.subheader("Capital Market Assumptions")
+    section_header("📈", "Capital Market Assumptions", "The expected returns, volatilities and correlations driving every plan.")
 
     # Try live cache first, fall back to defaults
     cached = _load_fresh_cache()
@@ -261,7 +259,8 @@ with tab_market:
         texttemplate="%{text}",
         colorbar=dict(title="Correlation"),
     ))
-    fig.update_layout(height=400, margin=dict(t=20, b=20, l=20, r=20))
+    fig.update_layout(height=400)
+    chart_layout(fig)
     st.plotly_chart(fig, use_container_width=True)
 
     # Covariance matrix raw
@@ -272,7 +271,7 @@ with tab_market:
 # Tab 3: System Info
 # ---------------------------------------------------------------------------
 with tab_system:
-    st.subheader("Environment")
+    section_header("🖥️", "Environment", "Runtime versions and configuration at a glance.")
 
     import platform
     import streamlit
@@ -292,7 +291,7 @@ with tab_system:
     st.table(pd.DataFrame(info.items(), columns=["Key", "Value"]))
 
     # Installed packages relevant to this project
-    st.subheader("Key Package Versions")
+    section_header("📦", "Key Package Versions")
     packages = ["streamlit", "pandas", "numpy", "scipy", "plotly", "yfinance", "google.generativeai"]
     rows = []
     for pkg in packages:

@@ -138,20 +138,29 @@ def render_auth_gate(required_role: str = "customer") -> dict:
 
     user = current_user()
     if user is None:
-        st.markdown("<br>", unsafe_allow_html=True)
         _, center, _ = st.columns([1, 2, 1])
         with center:
-            st.title("🔐 Portfolio Advisor")
+            st.markdown("<br>", unsafe_allow_html=True)
+            st.markdown(
+                """
+                <div style='text-align:center'>
+                    <h1 style="margin-bottom:2px">🔐 Portfolio Advisor</h1>
+                    <p style='color:#5B6472'>Sign in to unlock your personalized diagnosis and restructuring plan.</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
             _render_flash()
-            if required_role == "admin":
-                st.markdown("#### Admin Sign In")
-                _render_login_form()
-            else:
-                tab_login, tab_signup = st.tabs(["Sign In", "Sign Up"])
-                with tab_login:
+            with st.container(border=True):
+                if required_role == "admin":
+                    st.markdown("#### Admin Sign In")
                     _render_login_form()
-                with tab_signup:
-                    _render_signup_form()
+                else:
+                    tab_login, tab_signup = st.tabs(["Sign In", "Create Account"])
+                    with tab_login:
+                        _render_login_form()
+                    with tab_signup:
+                        _render_signup_form()
         st.stop()
 
     if required_role == "admin" and user.get("role") != "admin":
