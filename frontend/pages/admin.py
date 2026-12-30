@@ -1,0 +1,283 @@
+"""Admin dashboard — AI call logs, market data, and system diagnostics.
+
+Access: /admin in the Streamlit multipage sidebar.
+Protected by ADMIN_PASSWORD (env var, .env, or Streamlit secrets).
+If no password is configured the page is locked and shows a setup hint.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+# Load .env so ADMIN_PASSWORD and GEMINI vars are available without manual export.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(ROOT_DIR, ".env"))
+except ImportError:
+    pass
+
+from backend.ai_call_log import LOG_PATH, read_ai_calls, summarize_ai_calls
+from backend.data_ingestion import ASSET_CLASSES, get_default_cmas, _load_fresh_cache
+
+st.set_page_config(page_title="Admin — Backend Dashboard", layout="wide")
+
+# Hide Streamlit's auto-generated sidebar page navigation
+st.markdown(
+    "<style>[data-testid='stSidebarNav'] { display: none; }</style>",
+    unsafe_allow_html=True,
+)
+
+# ---------------------------------------------------------------------------
+# Auth gate
+# ---------------------------------------------------------------------------
+def _get_admin_password() -> str | None:
+    """Return the configured admin password from secrets, env, or .env."""
+    try:
+        return st.secrets["ADMIN_PASSWORD"]
+    except (KeyError, FileNotFoundError):
+        pass
+    return os.environ.get("ADMIN_PASSWORD") or None
+
+
+admin_pw = _get_admin_password()
+
+if admin_pw is None:
+    st.error("**Admin page is not configured.** Set `ADMIN_PASSWORD` in your `.env` file or Streamlit secrets to enable it.")
+    st.stop()
+
+if not st.session_state.get("admin_authenticated"):
+    st.title("🔒 Admin Login")
+    _, center, _ = st.columns([1, 2, 1])
+    with center:
+        st.markdown("### 🔒 Admin Login")
+        entered = st.text_input("Password", type="password")
+        if st.button("Login", use_container_width=True):
+            if entered == admin_pw:
+                st.session_state["admin_authenticated"] = True
+                st.rerun()
+            else:
+                st.error("Incorrect password.")
+    st.stop()
+
+# ---------------------------------------------------------------------------
+# Dashboard (only reached after successful auth)
+# ---------------------------------------------------------------------------
+col_title, col_back, col_logout = st.columns([6, 1, 1])
+col_title.title("⚙️ Admin — Backend Dashboard")
+if col_back.button("← Home", use_container_width=True):
+    st.switch_page("app.py")
+if col_logout.button("Logout", use_container_width=True):
+    st.session_state["admin_authenticated"] = False
+    st.rerun()
+
+tab_logs, tab_market, tab_system = st.tabs(["📋 AI Call Logs", "📈 Market Data", "🖥️ System Info"])
+
+# ---------------------------------------------------------------------------
+# Tab 1: AI Call Logs
+# ---------------------------------------------------------------------------
+with tab_logs:
+    summary = summarize_ai_calls()
+
+    if not summary["exists"]:
+        st.info("No AI calls logged yet. Logs appear here after the first Auto-Fill or Personalized Explanation attempt.")
+    else:
+        # Summary metrics
+        parse_stats = summary["by_operation"].get("parse", {})
+        narrative_stats = summary["by_operation"].get("narrative", {})
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Calls Logged", summary["total_calls"])
+        m2.metric(
+            "Auto-Fill Success Rate",
+            f"{parse_stats.get('success_rate', 0) * 100:.0f}%" if parse_stats.get("attempted") else "n/a",
+            f"{parse_stats.get('success', 0)} / {parse_stats.get('attempted', 0)} attempts",
+        )
+        m3.metric(
+            "Narrative Success Rate",
+            f"{narrative_stats.get('success_rate', 0) * 100:.0f}%" if narrative_stats.get("attempted") else "n/a",
+            f"{narrative_stats.get('success', 0)} / {narrative_stats.get('attempted', 0)} attempts",
+        )
+        total_skipped = sum(b.get("skipped", 0) for b in summary["by_operation"].values())
+        m4.metric("Total Skipped (no key / empty input)", total_skipped)
+
+        last_error = summary.get("last_error")
+        if last_error:
+            st.error(f"Most recent failure ({last_error.get('ts')}): {last_error.get('error', 'unknown')}")
+
+        st.divider()
+
+        # Full log table with filters
+        all_calls = read_ai_calls()
+        df = pd.DataFrame(all_calls)
+
+        if not df.empty:
+            st.subheader("Call Log")
+
+            fc1, fc2 = st.columns(2)
+            ops = ["All"] + sorted(df["operation"].dropna().unique().tolist())
+            statuses = ["All"] + sorted(df["status"].dropna().unique().tolist())
+            op_filter = fc1.selectbox("Filter by Operation", ops)
+            status_filter = fc2.selectbox("Filter by Status", statuses)
+
+            filtered = df.copy()
+            if op_filter != "All":
+                filtered = filtered[filtered["operation"] == op_filter]
+            if status_filter != "All":
+                filtered = filtered[filtered["status"] == status_filter]
+
+            display_cols = [c for c in [
+                "ts", "operation", "status", "latency_ms", "model_used",
+                "holdings_detected", "holdings_dropped", "goals_detected", "error",
+            ] if c in filtered.columns]
+
+            st.dataframe(
+                filtered[display_cols].sort_values("ts", ascending=False).reset_index(drop=True),
+                use_container_width=True,
+            )
+            st.caption(f"Showing {len(filtered)} of {len(df)} records · Raw file: `{LOG_PATH}`")
+
+            # Download full log as CSV
+            st.download_button(
+                label="⬇️ Download Full Log (.csv)",
+                data=df[display_cols].to_csv(index=False).encode("utf-8"),
+                file_name="ai_call_log.csv",
+                mime="text/csv",
+            )
+
+            # Latency chart
+            if "latency_ms" in df.columns and df["latency_ms"].notna().any():
+                st.subheader("Latency Over Time")
+                lat_df = df[["ts", "operation", "latency_ms"]].dropna(subset=["latency_ms"]).copy()
+                lat_df["latency_ms"] = pd.to_numeric(lat_df["latency_ms"], errors="coerce")
+                fig = go.Figure()
+                for op in lat_df["operation"].unique():
+                    subset = lat_df[lat_df["operation"] == op]
+                    fig.add_trace(go.Scatter(x=subset["ts"], y=subset["latency_ms"], mode="lines+markers", name=op))
+                fig.update_layout(
+                    yaxis_title="Latency (ms)",
+                    xaxis_title="Timestamp",
+                    height=320,
+                    margin=dict(t=20, b=20),
+                )
+                st.plotly_chart(fig, use_container_width=True)
+
+        # Danger zone: clear logs
+        st.divider()
+        with st.expander("🗑️ Danger Zone — Clear Log File"):
+            st.warning("This permanently deletes all logged AI call records from disk. This cannot be undone.")
+            confirm = st.text_input("Type **DELETE** to confirm", key="confirm_delete")
+            if st.button("Clear Log File", type="primary"):
+                if confirm.strip() == "DELETE":
+                    try:
+                        os.remove(LOG_PATH)
+                        st.success("Log file deleted.")
+                        st.rerun()
+                    except OSError as e:
+                        st.error(f"Could not delete: {e}")
+                else:
+                    st.error("Type DELETE exactly to confirm.")
+
+# ---------------------------------------------------------------------------
+# Tab 2: Market Data
+# ---------------------------------------------------------------------------
+with tab_market:
+    st.subheader("Capital Market Assumptions")
+
+    # Try live cache first, fall back to defaults
+    cached = _load_fresh_cache()
+    if cached:
+        exp_ret, cov_mat, source = cached
+        st.success(f"Source: {source}")
+    else:
+        exp_ret, cov_mat, source = get_default_cmas()
+        st.info(f"Source: {source} (no fresh live cache)")
+
+    c1, c2 = st.columns(2)
+
+    with c1:
+        st.markdown("**Expected Annual Returns**")
+        ret_df = exp_ret.reset_index()
+        ret_df.columns = ["Asset Class", "Expected Return"]
+        ret_df["Expected Return"] = ret_df["Expected Return"].map(lambda x: f"{x * 100:.2f}%")
+        st.dataframe(ret_df, use_container_width=True, hide_index=True)
+
+    with c2:
+        st.markdown("**Annual Volatilities (diagonal of covariance matrix)**")
+        vols = pd.Series(
+            {ac: np.sqrt(cov_mat.loc[ac, ac]) for ac in ASSET_CLASSES},
+            name="Volatility",
+        )
+        vol_df = vols.reset_index()
+        vol_df.columns = ["Asset Class", "Volatility"]
+        vol_df["Volatility"] = vol_df["Volatility"].map(lambda x: f"{x * 100:.2f}%")
+        st.dataframe(vol_df, use_container_width=True, hide_index=True)
+
+    # Correlation heatmap
+    st.markdown("**Correlation Matrix**")
+    stds = np.sqrt(np.diag(cov_mat.values))
+    corr_mat = cov_mat.values / np.outer(stds, stds)
+    corr_df = pd.DataFrame(corr_mat, index=ASSET_CLASSES, columns=ASSET_CLASSES)
+
+    fig = go.Figure(data=go.Heatmap(
+        z=corr_df.values,
+        x=corr_df.columns.tolist(),
+        y=corr_df.index.tolist(),
+        colorscale="RdBu",
+        zmid=0,
+        zmin=-1,
+        zmax=1,
+        text=np.round(corr_df.values, 2),
+        texttemplate="%{text}",
+        colorbar=dict(title="Correlation"),
+    ))
+    fig.update_layout(height=400, margin=dict(t=20, b=20, l=20, r=20))
+    st.plotly_chart(fig, use_container_width=True)
+
+    # Covariance matrix raw
+    with st.expander("Raw Covariance Matrix"):
+        st.dataframe(cov_mat.style.format("{:.6f}"), use_container_width=True)
+
+# ---------------------------------------------------------------------------
+# Tab 3: System Info
+# ---------------------------------------------------------------------------
+with tab_system:
+    st.subheader("Environment")
+
+    import platform
+    import streamlit
+
+    info = {
+        "Python Version": platform.python_version(),
+        "Streamlit Version": streamlit.__version__,
+        "Platform": platform.platform(),
+        "Log File": LOG_PATH,
+        "Log File Exists": str(os.path.exists(LOG_PATH)),
+        "Log File Size": f"{os.path.getsize(LOG_PATH):,} bytes" if os.path.exists(LOG_PATH) else "n/a",
+        "AI Key Configured": "Yes" if os.environ.get("GEMINI_API_KEY") else "No",
+        "Gemini Model Override": os.environ.get("GEMINI_MODEL") or "(using default)",
+    }
+
+    st.table(pd.DataFrame(info.items(), columns=["Key", "Value"]))
+
+    # Installed packages relevant to this project
+    st.subheader("Key Package Versions")
+    packages = ["streamlit", "pandas", "numpy", "scipy", "plotly", "yfinance", "google.generativeai"]
+    rows = []
+    for pkg in packages:
+        try:
+            import importlib.metadata
+            version = importlib.metadata.version(pkg.replace(".", "-").replace("google-generativeai", "google-generativeai"))
+        except Exception:
+            version = "not found"
+        rows.append({"Package": pkg, "Version": version})
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
