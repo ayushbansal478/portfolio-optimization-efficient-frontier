@@ -73,10 +73,14 @@ def plot_risk_contribution(rc_pct: pd.Series):
             )
         ]
     )
+    # Give enough left margin so the longest asset-class label is never clipped.
+    max_label_len = max((len(str(lbl)) for lbl in rc.index), default=10)
+    left_margin = max(120, min(max_label_len * 7, 240))
     fig.update_layout(
         title=dict(text="Where Your Risk Actually Comes From", x=0.5),
         xaxis_title="Share of total portfolio risk (%)",
         height=380,
+        margin=dict(t=52, b=28, l=left_margin, r=40),
     )
     return chart_layout(fig)
 

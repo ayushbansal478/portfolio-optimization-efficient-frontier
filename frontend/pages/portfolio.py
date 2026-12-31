@@ -113,13 +113,12 @@ with st.container(border=True):
         "🤖", "Describe Your Portfolio & Goals in Plain English",
         "Optional — let AI auto-fill the editors below, or skip straight to the tabs.",
     )
-    ai_hint = (
-        "Powered by Gemini — categories are mapped strictly to the modeled asset classes."
-        if is_ai_enabled()
-        else "AI features need a GEMINI_API_KEY (environment variable, .env, or Streamlit secrets); "
-        "the deterministic engine works without it."
-    )
-    st.caption(ai_hint)
+    if not is_ai_enabled():
+        st.info(
+            "🔑 **AI auto-fill is off.** Add a `GEMINI_API_KEY` (environment variable, `.env`, "
+            "or Streamlit secrets) to enable it. The rest of the app works fine without it.",
+            icon=None,
+        )
     ai_user_text = st.text_area(
         "Describe Your Portfolio & Goals in Plain English",
         height=150,
@@ -440,10 +439,10 @@ with tab3:
         st.divider()
         section_header("✨", "AI Advisory Summary", "A plain-English explanation of the numbers computed above.")
         if not is_ai_enabled():
-            st.caption(
-                "No GEMINI_API_KEY found — clicking below returns a rules-based summary of the same "
-                "computed numbers. Set the key (env var, .env, or Streamlit secrets) for the "
-                "Gemini-written personalized explanation."
+            st.info(
+                "🔑 **No `GEMINI_API_KEY` found.** The button below returns a rules-based summary "
+                "of the same numbers. Add the key to get a Gemini-written personalized explanation.",
+                icon=None,
             )
         if st.button("Generate Personalized Explanation", type="primary"):
             goals_summary = [

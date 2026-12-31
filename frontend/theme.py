@@ -151,6 +151,14 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 /* Small polish: success/error/warning/info chips get rounded corners. */
 div[data-testid="stAlertContainer"], div[data-testid="stAlert"] { border-radius: 14px; }
 
+/* ---- Readability improvements ----------------------------------------- */
+/* Captions: bump contrast from Streamlit's default ~#A0A0A0 to a legible muted ink */
+div[data-testid="stCaptionContainer"] p,
+small, .st-emotion-cache-* small { color: #4A5568 !important; font-size: 0.84rem !important; }
+
+/* Text-area placeholder: ensure readable contrast */
+textarea::placeholder { color: #718096 !important; opacity: 1; }
+
 /* Hide Streamlit page nav everywhere (moved here from each page). */
 [data-testid='stSidebarNav'] { display: none; }
 </style>
@@ -228,13 +236,13 @@ def chart_layout(fig):
     """Apply the shared Plotly look: white template, Inter font, tight margins."""
     fig.update_layout(
         template="plotly_white",
-        font=dict(family="Inter, sans-serif", color="#0F172A"),
+        font=dict(family="Inter, sans-serif", color="#0F172A", size=13),
         title=dict(font=dict(family="Space Grotesk, Inter, sans-serif", size=17, color="#0F172A")),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         hoverlabel=dict(font=dict(family="Inter, sans-serif")),
         margin=dict(t=52, b=28, l=40, r=20),
     )
-    fig.update_xaxes(gridcolor="#EEF0F6", zerolinecolor="#EEF0F6")
-    fig.update_yaxes(gridcolor="#EEF0F6", zerolinecolor="#EEF0F6")
+    fig.update_xaxes(gridcolor="#EEF0F6", zerolinecolor="#EEF0F6", tickfont=dict(size=12, color="#0F172A"))
+    fig.update_yaxes(gridcolor="#EEF0F6", zerolinecolor="#EEF0F6", tickfont=dict(size=12, color="#0F172A"))
     return fig

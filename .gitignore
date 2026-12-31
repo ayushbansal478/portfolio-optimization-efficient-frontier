@@ -14,3 +14,4 @@ data/users.db
 Thumbs.db
 .vscode/
 .streamlit/secrets.toml
+start.md
