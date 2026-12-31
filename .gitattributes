@@ -1,0 +1,14 @@
+# Normalize all text files to LF in the repository.
+* text=auto
+
+# Python source: keep LF everywhere (including working copies) for consistency.
+*.py text eol=lf
+
+# Docs and config-ish text files: LF in repo, native on checkout.
+*.md text
+*.txt text
+*.example text
+
+# Git metadata files: always LF.
+.gitattributes text eol=lf
+.gitignore text eol=lf
